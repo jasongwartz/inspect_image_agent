@@ -75,7 +75,6 @@ class InspectImageAgent(ModelAPI):
     def __init__(
         self,
         model_name: str,
-        # parser_model_name: str,
         base_url: str | None = None,
         api_key: str | None = None,
         api_key_vars: list[str] = [],
@@ -84,8 +83,7 @@ class InspectImageAgent(ModelAPI):
     ) -> None:
         super().__init__(model_name, base_url, api_key, api_key_vars, config)
         # TODO: Get the parser model name from an arg somehow, like:
-        # self.parser_model_name = parser_model_name
-        self.parser_model_name = "openai/gpt-5"
+        self.parser_model_name = model_args.get("parser_model_name", "openai/gpt-5")
 
     async def generate(
         self,

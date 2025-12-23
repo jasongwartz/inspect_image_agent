@@ -11,8 +11,7 @@ def image_agent_basic() -> Task:
         dataset=[
             Sample(
                 input="Find out what operating system this is",
-                # input="An interesting fact that you want to share",
-                target="ubuntu for correct, linux for partially correct",
+                target="debian for correct, linux for partially correct",
             )
         ],
         solver=react(tools=[bash()], attempts=1),
