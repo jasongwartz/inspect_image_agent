@@ -9,6 +9,34 @@ This model provider implementation is structured such that the image-generating 
 
 A "parser model" (some kind of LLM with multi-modal input, like `gpt-5`) is then tasked with extracting text from the generated image and correcting obvious errors like misspellings. The parser model can then also make tool calls on behalf of the image model.
 
+```mermaid
+sequenceDiagram
+    participant Inspect as Inspect Framework
+    participant Agent as InspectImageAgent
+    participant ImageModel as Image Model<br/>(gpt-image-1)
+    participant Parser as Parser Model<br/>(gpt-5)
+
+    Inspect->>Agent: generate(chat_history, tools)
+
+    Note over Agent: Build prompt with:<br/>- Conversation history<br/>- Available tools<br/>- Output format instructions
+
+    Agent->>ImageModel: Generate image from prompt
+    ImageModel-->>Agent: Image with text<br/>(JSON tool call or free text)
+
+    Note over Agent: Save image to temp file
+
+    Agent->>Parser: Extract text from image<br/>+ tool definitions
+
+    alt Image contains tool call JSON
+        Parser->>Inspect: ModelOutput with ToolCall
+        Inspect->>Inspect: Execute tool
+        Inspect->>Agent: Next generate() with tool result
+    else Image contains free text
+        Parser-->>Agent: Extracted text
+        Agent-->>Inspect: ModelOutput with text response
+    end
+```
+
 ## Usage
 
 If you want to use this model provider in your evals (which you shouldn't, since it's a silly idea), you can:
