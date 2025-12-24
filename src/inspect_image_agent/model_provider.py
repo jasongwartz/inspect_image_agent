@@ -153,7 +153,7 @@ class InspectImageAgent(ModelAPI):
                     contents=prompt,
                     config=genai.types.GenerateContentConfig(
                         system_instruction="Only output a generated image.",
-                        response_modalities=["Image"],  # or ["Text","Image"]
+                        response_modalities=["Image"],
                     ),
                 )
 
