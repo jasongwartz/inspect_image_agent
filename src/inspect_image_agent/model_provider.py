@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import os
 from textwrap import dedent
 from typing import Any
 from inspect_ai.model import (
@@ -17,6 +18,8 @@ import json
 from inspect_ai.log import transcript
 from inspect_ai.event._model import ModelEvent
 from inspect_ai.tool import ToolInfo, ToolChoice
+import base64
+from google import genai
 
 from openai import AsyncOpenAI
 
@@ -28,6 +31,8 @@ base_image_model_prompt = dedent(f"""
     between a user and an AI agent. You are acting as the model
     for the agent. You must construct your output in the form of
     an image that contains only text and is easy to parse by OCR.
+
+    YOU MUST ONLY OUTPUT A GENERATED IMAGE. Do not provide any other output.
 
     Examine the conversation history carefully, determine your next
     step as the AI agent, and produce an image with output text representing
@@ -73,6 +78,11 @@ base_grader_model_prompt = dedent(f"""
     return the text only.
 """)
 
+SUPPORTED_IMAGE_MODELS = {
+    "google": ["gemini-3-pro-image-preview"],
+    "openai": ["gpt-image-1", "gpt-image-1.5"],
+}
+
 
 class InspectImageAgent(ModelAPI):
     def __init__(
@@ -84,9 +94,20 @@ class InspectImageAgent(ModelAPI):
         config: GenerateConfig = GenerateConfig(),
         **model_args: Any,
     ) -> None:
+        for provider, models in SUPPORTED_IMAGE_MODELS.items():
+            if model_name in models:
+                self.model_name = model_name
+                self.provider = provider
+                break
+        else:
+            raise ValueError(
+                f"Model name {model_name} not supported by provider 'image_agent' - supported models are: {[model for model_list in SUPPORTED_IMAGE_MODELS.values() for model in model_list]}"
+            )
         super().__init__(model_name, base_url, api_key, api_key_vars, config)
-        # TODO: Get the parser model name from an arg somehow, like:
-        self.parser_model_name = model_args.get("parser_model_name", "openai/gpt-5")
+
+        self.parser_model_name = model_args.get(
+            "parser_model_name", "openai/gpt-5-nano"
+        )
 
     async def generate(
         self,
@@ -95,8 +116,6 @@ class InspectImageAgent(ModelAPI):
         tool_choice: ToolChoice,
         config: GenerateConfig,
     ) -> ModelOutput:
-        client = AsyncOpenAI()
-
         prompt = (
             base_image_model_prompt
             + "\n".join([f"Role {message.role}: {message.text}" for message in input])
@@ -109,19 +128,49 @@ class InspectImageAgent(ModelAPI):
                     for tool in tools
                 ]
             )
+            + "\nNow create a picture containing what you want to do next."
         )
 
-        result = await client.images.generate(
-            model=self.model_name,
-            prompt=prompt,
-            size="1024x1024",
-            background="transparent",  # optional
-        )
+        if self.provider == "openai":
+            openai_client = AsyncOpenAI()
+            result = await openai_client.images.generate(
+                model=self.model_name,
+                prompt=prompt,
+                size="1024x1024",
+                background="transparent",  # optional
+            )
 
-        if result.data is None or result.data[0].b64_json is None:
-            raise ValueError("No image data returned from API")
+            if result.data is None or result.data[0].b64_json is None:
+                raise ValueError("No image data returned from API")
 
-        image_base64 = result.data[0].b64_json
+            image_base64 = result.data[0].b64_json
+        else:
+            async with genai.Client(
+                api_key=os.environ["GEMINI_API_KEY"]
+            ).aio as google_client:
+                response = await google_client.models.generate_content(
+                    model=self.model_name,
+                    contents=prompt,
+                    config=genai.types.GenerateContentConfig(
+                        system_instruction="Only output a generated image.",
+                        response_modalities=["Image"],  # or ["Text","Image"]
+                    ),
+                )
+            print(response)
+
+            if response.parts is None:
+                raise ValueError("Google API returned no response parts")
+
+            image_parts = [
+                part.inline_data for part in response.parts if part.inline_data
+            ]
+            if len(image_parts) == 0:
+                raise ValueError("Google API returned no parts containing an image")
+            if len(image_parts) > 1:
+                raise ValueError("Google API returned more than one image part")
+
+            image_base64 = base64.b64encode(image_parts[0].data).decode("utf-8")
+
         content_image = ContentImage(image=f"data:image/png;base64,{image_base64}")
 
         transcript()._event(
