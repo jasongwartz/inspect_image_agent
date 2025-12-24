@@ -156,7 +156,6 @@ class InspectImageAgent(ModelAPI):
                         response_modalities=["Image"],  # or ["Text","Image"]
                     ),
                 )
-            print(response)
 
             if response.parts is None:
                 raise ValueError("Google API returned no response parts")
@@ -169,7 +168,10 @@ class InspectImageAgent(ModelAPI):
             if len(image_parts) > 1:
                 raise ValueError("Google API returned more than one image part")
 
-            image_base64 = base64.b64encode(image_parts[0].data).decode("utf-8")
+            image_data = image_parts[0].data
+            if image_data is None:
+                raise ValueError("Google API returned image part with no data")
+            image_base64 = base64.b64encode(image_data).decode("utf-8")
 
         content_image = ContentImage(image=f"data:image/png;base64,{image_base64}")
 
