@@ -1,9 +1,10 @@
-import base64
-import tempfile
+from datetime import datetime, timezone
 from textwrap import dedent
 from typing import Any
 from inspect_ai.model import (
     ChatMessageUser,
+    ChatMessageAssistant,
+    ChatCompletionChoice,
     ContentImage,
     ContentText,
     ModelAPI,
@@ -13,6 +14,8 @@ from inspect_ai.model import (
     get_model,
 )
 import json
+from inspect_ai.log import transcript
+from inspect_ai.event._model import ModelEvent
 from inspect_ai.tool import ToolInfo, ToolChoice
 
 from openai import AsyncOpenAI
@@ -108,8 +111,6 @@ class InspectImageAgent(ModelAPI):
             )
         )
 
-        # TODO: How can I add this prompt and response to
-        # the chat history, so it shows in the Inspect log?
         result = await client.images.generate(
             model=self.model_name,
             prompt=prompt,
@@ -120,24 +121,46 @@ class InspectImageAgent(ModelAPI):
         if result.data is None or result.data[0].b64_json is None:
             raise ValueError("No image data returned from API")
 
-        # Possible to pass base64 data instead of writing a tempfile?
-        # eg: image_base64 = result.data[0].b64_json
-        # But Inspect raised an error about filename being too long
-        # (the base64 string was interpreted as a filename)
-        img = base64.b64decode(result.data[0].b64_json)
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
-            f.write(img)
+        image_base64 = result.data[0].b64_json
+        content_image = ContentImage(image=f"data:image/png;base64,{image_base64}")
 
-            async with get_model(self.parser_model_name) as parser_model:
-                input = [
-                    ChatMessageUser(
-                        content=[
-                            ContentImage(image=f.name),
-                            ContentText(text=base_grader_model_prompt),
-                        ]
-                    )
-                ]
+        transcript()._event(
+            ModelEvent(
+                model=self.model_name,
+                input=[ChatMessageUser(content=prompt)],
+                tools=[],
+                tool_choice="none",
+                config=GenerateConfig(),
+                output=ModelOutput(
+                    model=self.model_name,
+                    choices=[
+                        ChatCompletionChoice(
+                            message=ChatMessageAssistant(
+                                content=[
+                                    content_image,
+                                    ContentText(
+                                        text=f"Image generated with {self.model_name}"
+                                    ),
+                                ],
+                                model=self.model_name,
+                            ),
+                        )
+                    ],
+                ),
+                completed=datetime.now(timezone.utc),
+            )
+        )
 
-                return await parser_model.generate(
-                    input, tools=tools, tool_choice=tool_choice, config=config
+        async with get_model(self.parser_model_name) as parser_model:
+            parser_input: list[ChatMessage] = [
+                ChatMessageUser(
+                    content=[
+                        content_image,
+                        ContentText(text=base_grader_model_prompt),
+                    ]
                 )
+            ]
+
+            return await parser_model.generate(
+                parser_input, tools=tools, tool_choice=tool_choice, config=config
+            )
