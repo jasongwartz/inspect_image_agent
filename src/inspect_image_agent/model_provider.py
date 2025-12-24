@@ -146,7 +146,7 @@ class InspectImageAgent(ModelAPI):
             image_base64 = result.data[0].b64_json
         else:
             async with genai.Client(
-                api_key=os.environ["GEMINI_API_KEY"]
+                api_key=os.environ["GOOGLE_API_KEY"]
             ).aio as google_client:
                 response = await google_client.models.generate_content(
                     model=self.model_name,
