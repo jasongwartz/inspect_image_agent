@@ -14,6 +14,7 @@ from inspect_ai.model import (
     ModelOutput,
     get_model,
 )
+from inspect_ai.model._providers.util import model_base_url
 import json
 from inspect_ai.log import transcript
 from inspect_ai.event._model import ModelEvent
@@ -103,6 +104,13 @@ class InspectImageAgent(ModelAPI):
             raise ValueError(
                 f"Model name {model_name} not supported by provider 'image_agent' - supported models are: {[model for model_list in SUPPORTED_IMAGE_MODELS.values() for model in model_list]}"
             )
+
+        # Set api_key_vars based on provider so hooks can override API keys
+        if self.provider == "openai":
+            api_key_vars = api_key_vars or ["OPENAI_API_KEY"]
+        elif self.provider == "google":
+            api_key_vars = api_key_vars or ["GOOGLE_API_KEY"]
+
         super().__init__(model_name, base_url, api_key, api_key_vars, config)
 
         self.parser_model_name = model_args.get(
@@ -132,7 +140,10 @@ class InspectImageAgent(ModelAPI):
         )
 
         if self.provider == "openai":
-            openai_client = AsyncOpenAI()
+            openai_client = AsyncOpenAI(
+                api_key=self.api_key,
+                base_url=model_base_url(self.base_url, "OPENAI_BASE_URL"),
+            )
             result = await openai_client.images.generate(
                 model=self.model_name,
                 prompt=prompt,
@@ -145,8 +156,10 @@ class InspectImageAgent(ModelAPI):
 
             image_base64 = result.data[0].b64_json
         else:
+            # Use self.api_key if set (via hooks), otherwise fall back to env var
+            google_api_key = self.api_key or os.environ.get("GOOGLE_API_KEY")
             async with genai.Client(
-                api_key=os.environ["GOOGLE_API_KEY"]
+                api_key=google_api_key
             ).aio as google_client:
                 response = await google_client.models.generate_content(
                     model=self.model_name,
